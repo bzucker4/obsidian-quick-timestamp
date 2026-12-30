@@ -1,12 +1,13 @@
 {
 	"name": "obsidian-quick-timestamp",
-	"version": "1.8.2",
+	"version": "1.8.3",
 	"description": "Obsidian plugin to quickly insert customizable timestamps into notes.",
 	"main": "main.js",
 	"type": "module",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+		"test": "node --import tsx --test tests/*.test.ts",
 		"version": "node version-bump.mjs && git add manifest.json versions.json",
 		"lint": "eslint ."
 	},
@@ -26,6 +27,7 @@
 		"globals": "^17.6.0",
 		"jiti": "^2.6.1",
 		"obsidian": "1.14.4",
+		"tsx": "^4.23.18",
 		"typescript": "^5.8.3",
 		"typescript-eslint": "^8.59.1"
 	}
