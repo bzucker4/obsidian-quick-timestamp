@@ -200,7 +200,7 @@ export class QuickTimestampSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Prefer daily note')
-			.setDesc('When inserting, open or create today’s daily note if you are not already in it.')
+			.setDesc('The ribbon icon and the default Insert timestamp command open or create today’s daily note and insert there, unless you are already in it.')
 			.addToggle((toggle) =>
 				toggle
 					.setValue(this.plugin.settings.preferDailyNote)

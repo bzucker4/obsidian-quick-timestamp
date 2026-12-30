@@ -5,9 +5,9 @@ import {
 	Modal,
 	Notice,
 	Plugin,
-	TFile,
 	moment,
 } from 'obsidian';
+import { dailyNotePath, DailyNoteOptions, findHeadingLine } from './daily';
 import {
 	DEFAULT_SETTINGS,
 	NamedFormat,
@@ -18,11 +18,21 @@ import {
 
 // Fields Obsidian supports at runtime but does not declare in its public types.
 type ManifestWithFunding = { fundingUrl?: string };
-type AppWithPlugins = App & {
-	plugins: {
-		getPlugin(id: string): { createDailyNote?: (date: moment.Moment) => Promise<unknown> } | null;
+// The core Daily Notes plugin is an internal plugin, so it lives in app.internalPlugins, not app.plugins.
+type AppWithInternals = App & {
+	internalPlugins?: {
+		getPluginById(id: string): { enabled?: boolean; instance?: { options?: DailyNoteOptions } } | null;
+	};
+	commands?: {
+		executeCommandById(id: string): boolean;
 	};
 };
+
+/** The core Daily Notes plugin's id, which is also the id of its "Open today's daily note" command. */
+const DAILY_NOTES_ID = 'daily-notes';
+/** How long to wait for today's daily note to open, in milliseconds, and how often to check. */
+const DAILY_NOTE_WAIT_MS = 3000;
+const DAILY_NOTE_POLL_MS = 50;
 
 export default class QuickTimestampPlugin extends Plugin {
 	settings!: QuickTimestampSettings;
@@ -31,14 +41,14 @@ export default class QuickTimestampPlugin extends Plugin {
 		await this.loadSettings();
 
 		this.addRibbonIcon('clock', 'Insert timestamp', async (_evt: MouseEvent) => {
-			await this.insertTimestamp();
+			await this.insertDefaultTimestamp();
 		});
 
 		this.addCommand({
 			id: 'insert-timestamp',
 			name: 'Insert timestamp (default)',
 			editorCallback: async (editor: Editor) => {
-				await this.insertTimestamp(editor);
+				await this.insertDefaultTimestamp(editor);
 			},
 		});
 
@@ -184,31 +194,62 @@ export default class QuickTimestampPlugin extends Plugin {
 		activeEditor.replaceSelection(finalText);
 	}
 
+	/** The ribbon and default command: today's daily note when "Prefer daily note" is on and it isn't open, otherwise the cursor. */
+	async insertDefaultTimestamp(editor?: Editor) {
+		if (this.settings.preferDailyNote && !this.isInTodaysDailyNote()) {
+			await this.insertInDailyNote();
+			return;
+		}
+		await this.insertTimestamp(editor);
+	}
+
+	private dailyNotesOptions(): DailyNoteOptions | null {
+		const plugin = (this.app as AppWithInternals).internalPlugins?.getPluginById(DAILY_NOTES_ID);
+		return plugin?.enabled ? plugin.instance?.options ?? {} : null;
+	}
+
+	private todaysDailyNotePath(options: DailyNoteOptions): string {
+		return dailyNotePath(options, (format) => moment().format(format));
+	}
+
+	private isInTodaysDailyNote(): boolean {
+		const options = this.dailyNotesOptions();
+		const active = this.app.workspace.getActiveFile();
+		return options !== null && active !== null && active.path === this.todaysDailyNotePath(options);
+	}
+
+	/** Open or create today's daily note through the core plugin's own command, so its folder, format and template apply. */
+	private async openTodaysDailyNote(options: DailyNoteOptions): Promise<MarkdownView | null> {
+		const path = this.todaysDailyNotePath(options);
+		const app = this.app as AppWithInternals;
+		if (!app.commands?.executeCommandById(DAILY_NOTES_ID)) return null;
+		const deadline = Date.now() + DAILY_NOTE_WAIT_MS;
+		while (Date.now() < deadline) {
+			const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+			if (view?.file?.path === path) return view;
+			await new Promise((r) => window.setTimeout(r, DAILY_NOTE_POLL_MS));
+		}
+		return null;
+	}
+
 	async insertInDailyNote() {
-		const dailyNotes = (this.app as AppWithPlugins).plugins.getPlugin('daily-notes');
-		if (!dailyNotes) {
+		const options = this.dailyNotesOptions();
+		if (options === null) {
 			new Notice('Daily notes core plugin is not enabled');
 			return;
 		}
-		const todayFile = await dailyNotes.createDailyNote?.(moment()) ?? null;
-		if (!todayFile) {
+		const view = await this.openTodaysDailyNote(options);
+		if (!view) {
 			new Notice('Could not open or create today’s daily note');
 			return;
 		}
-		const leaf = this.app.workspace.getLeaf(false);
-		if (todayFile instanceof TFile) {
-			await leaf.openFile(todayFile);
-		}
-		await new Promise((r) => window.setTimeout(r, 100));
-		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-		if (!view) return;
 		const editor = view.editor;
 		const heading = this.settings.dailyNoteHeading.trim();
 		let lines = editor.getValue().split('\n');
 		let sectionStart = 0;
 		let sectionEnd = lines.length;
 		if (heading) {
-			let headingLine = lines.findIndex((line) => line.trim().startsWith(heading));
+			let headingLine = findHeadingLine(lines, heading);
 			if (headingLine < 0) {
 				const lastLine = editor.lastLine();
 				const lastText = editor.getLine(lastLine);
